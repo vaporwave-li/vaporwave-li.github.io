@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vaporwave.li</title>
+<meta name="description" content="An archive of vaporwave releases.">
+<meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:title" content="vaporwave.li">
+<meta property="og:description" content="An archive of vaporwave releases: 29,678 releases by 15,396 artists.">
+<meta property="og:url" content="https://vaporwave.li/">
+<meta property="og:image" content="https://vaporwave.li/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="vaporwave.li - the vaporwave archive">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.802e3f02.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<header>
+<h1><a href="/">vaporwave.li</a></h1>
+<p class="motto">(vaporwave never dies!)</p>
+</header>
+<main>
+<nav><a href="/">search</a> <a href="/genres/">genres</a> <a href="/artists/">artists</a> <a href="/years/">years</a> <a href="/types/">types</a> <a href="/labels/">labels</a> <a href="/about/">about</a></nav>
+<div>
+<form action="/nojs/" role="search"><input type="search" name="q" aria-label="Search releases"> <button>search</button></form>
+<form action="/nojs/" id="rnd"><button>random release</button></form>
+</div>
+</main>
+<footer>
+<p><a href="/">vaporwave.li</a></p>
+</footer>
+<script type="module">
+// search: reads the index scripts/build_search.py writes to /search/
+const f=document.querySelector('[role=search]'),i=f.q,u=document.createElement('ul');
+const get=path=>fetch('/search/'+path).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
+const APOS=/['’‘ʼ]/g,HAS_APOS=/['’‘ʼ]/,ASCII=/^[\x00-\x7f]*$/,
+// most names are plain ASCII, which needs none of the slower Unicode work
+norm=s=>ASCII.test(s)?s.toLowerCase():s.normalize('NFKC').toLowerCase(),
+flat=s=>norm(s).replace(/\s+/g,' ').trim(),
+split=s=>{const t=norm(s);return(ASCII.test(t)?t.match(/[a-z0-9]+/g):t.match(/[\p{L}\p{N}]+/gu))||[]},
+qwords=s=>split(HAS_APOS.test(s)?s.replace(APOS,''):s),
+// a name's words as a searchable string, with "dont" added beside "don't"
+words=s=>{const w=' '+split(s).join(' ');return HAS_APOS.test(s)?w+' '+qwords(s).join(' '):w},
+loose=s=>qwords(s).join(' '),
+// one pass over a name for its three forms: words to search, words to compare, and no spaces
+parse=s=>{const w=split(s),q=HAS_APOS.test(s)?split(s.replace(APOS,'')):w;
+  return{w:' '+w.join(' ')+(q===w?'':' '+q.join(' ')),loose:q.join(' '),sq:q.join('')}},
+TR=t=>({Album:0,EP:0,Single:0,Compilation:2,Mix:2,Podcast:2,Video:3})[t]??1;
+let core,loading,vocab,t,n=0;
+const cache=new Map();
+
+const load=()=>loading||=get('core.json').then(c=>{
+  // a name with its plain copies: exact forms, words to search, and the form without spaces
+  const forms_of=(text,others)=>{const t=parse(text),o=others.map(parse);
+    return{keys:[flat(text),...others],loose:[t.loose,...o.map(x=>x.loose)],words:t.w+o.map(x=>x.w).join(''),sq:(o[0]||t).sq}};
+  const name=c.names.map((s,i)=>{const f=forms_of(s,c.namesPlain[i]?c.namesPlain[i].split('|'):[]);
+    return{s,w:f.words,keys:f.keys,loose:f.loose,sq:f.sq}});
+  const lab=c.labels.map(words),R=c.r;let id=0;
+  c.releases=R.id.map((d,i)=>{id+=d;
+    const title=R.t[i],A=name[R.a[i]],f=forms_of(title,R.p[i]?R.p[i].split('|'):[]);
+    let other='';for(const j of R.o[i]||[])other+=name[j].w;for(const j of R.l[i]||[])other+=lab[j];
+    return{id,title,A,media:R.m[i],year:R.y[i]||'',type:c.types[R.k[i]],pop:R.n[i],keys:f.keys,loose:f.loose,
+      sq:f.sq,nt:f.words,na:A.w,all:f.words+A.w+other}});
+  let aid=0;const a=c.a;
+  c.artists=a.id.map((d,i)=>{aid+=d;
+    const v=a.name[i],title=typeof v==='number'?c.names[v]:v,others=a.other[i]?a.other[i].split('|'):[],
+    f=forms_of(title,others),nt=parse(title).w;
+    return{id:aid,title,keys:f.keys,loose:f.loose,count:a.count[i],nt,all:f.words}});
+  return core=c}).catch(e=>{loading=0;throw e});
+
+// words and titles are filed alphabetically: the files that can hold ones starting with s
+function range(starts,s){
+  let lo=0,hi=starts.length;while(lo<hi){const m=lo+hi>>1;if(starts[m]<=s)lo=m+1;else hi=m}
+  const out=[Math.max(0,lo-1)];for(let i=lo;i<starts.length&&starts[i].startsWith(s);i++)out.push(i);
+  return out;
+}
+const file=(folder,i)=>{const key=folder+i;
+  return cache.get(key)||cache.set(key,get(`${folder}/${i}.json?v=${core.v}`).catch(e=>{cache.delete(key);throw e})).get(key)};
+// calls found(word, ids) for every filed word or title that starts with s
+async function each(folder,s,found,most){
+  for(const body of await Promise.all(range(core[folder],s).slice(0,most).map(i=>file(folder,i))))
+    for(const [k,d] of Object.entries(body))if(k.startsWith(s)){let id=0;found(k,d.map(x=>id+=x))}
+}
+
+async function trackHits(forms){
+  const ids=new Set();
+  for(const w of forms)if(w.length>1||!/^[\x00-\x7f]/.test(w))await each('t',w,(k,d)=>d.forEach(id=>ids.add(id)));
+  return ids;
+}
+// releases with a track called exactly this (2), or whose track title starts with it (1),
+// and, when there is a number in the search, the ones with exactly this catalog number (3)
+async function titleHits(sq){
+  const found=new Map(),add=(d,level)=>d.forEach(id=>{if(!(found.get(id)>=level))found.set(id,level)});
+  if(sq.length<3)return found;
+  const jobs=[each('x',sq,(k,d)=>add(d,k===sq?2:1),2)];
+  if(/\d/.test(sq))jobs.push(each('x','#'+sq,(k,d)=>{if(k==='#'+sq)add(d,3)},1));
+  await Promise.all(jobs);
+  return found;
+}
+// a word, and its singular when it looks like a plural
+const forms=w=>w.length>3&&w.endsWith('s')?[w,w.slice(0,-1)]:[w];
+// word starts for Latin text, anywhere for scripts written without spaces
+const has=(text,f)=>f.some(w=>text.includes(/^[\x00-\x7f]/.test(w)?' '+w:w));
+// a whole word ranks above the start of a longer one
+const whole=(text,f)=>f.some(w=>(text+' ').includes(' '+w+' '))?1:0;
+
+// typing mistakes: is b within max edits of a (a swap of two neighbours counts as one)?
+function near(a,b,max){
+  if(Math.abs(a.length-b.length)>max)return false;
+  let two,one=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){const row=[i];let best=i;
+    for(let j=1;j<=b.length;j++){let v=Math.min(one[j]+1,row[j-1]+1,one[j-1]+(a[i-1]===b[j-1]?0:1));
+      if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])v=Math.min(v,two[j-2]+1);
+      row[j]=v;if(v<best)best=v}
+    if(best>max)return false;two=one;one=row}
+  return one[b.length]<=max;
+}
+// the known words closest to one that isn't known
+function corrections(w){
+  if(!vocab){vocab=new Set();for(const x of core.releases)for(const v of (x.nt+x.na).split(' '))vocab.add(v);
+    for(const a of core.artists)for(const v of a.all.split(' '))vocab.add(v)}
+  if(w.length<4||vocab.has(w)||/\d/.test(w))return[];
+  for(let max=1;max<=(w.length>7?2:1);max++){const out=[];for(const v of vocab)if(near(w,v,max))out.push(v);if(out.length)return out.slice(0,8)}
+  return[];
+}
+
+function match(q,ws,F,T,X){
+  const out=[],lq=ws.join(' '),sq=ws.join(''),phrase=' '+lq;
+  // 3: the name exactly; 2: the same but for spaces and punctuation
+  const exact=x=>x.keys.includes(q)?3:lq&&(x.loose.includes(lq)||x.sq===sq)?2:0;
+  for(const a of core.artists){
+    const ex=exact(a);
+    if(!ex&&!(F.length&&F.every(f=>has(a.all,f))))continue;
+    out.push({url:`/artist/${a.id}`,text:a.title+' (artist)',ex,artist:1,name:3,type:0,pop:a.count,len:a.title.length,
+      score:F.reduce((s,f)=>s+(has(a.nt,f)?3+whole(a.nt,f):1),0)});
+  }
+  for(const r of core.releases){
+    let ex=exact(r),score=0,name=1,ok=F.length>0;
+    for(let i=0;i<F.length&&ok;i++){const f=F[i];
+      if(has(r.nt,f))score+=3+whole(r.nt,f);else if(has(r.na,f))score+=2+whole(r.na,f);
+      else{name=0;if(has(r.all,f))score+=1;else ok=T[i].has(r.id)}}
+    // words typed together or apart differently: "floralshoppe"
+    if(!ok&&sq.length>5&&(r.sq.includes(sq)||r.A.sq.includes(sq))){ok=true;name=1;score=2}
+    if(!ex&&(r.A.keys.includes(q)||r.A.loose.includes(lq)&&lq))ex=1;  // by the artist named exactly
+    let track=X.get(r.id)||0;
+    if(track===3){ex=Math.max(ex,2);track=0}
+    if(!ex&&!ok&&!track)continue;
+    // where it matched: title or artist (3), a whole track title (2), the start of one (1), scattered (0)
+    name=ok&&name?3:track;
+    if(ws.length>1){const at=r.nt.indexOf(phrase);if(at>=0)score+=at?2:3}
+    out.push({url:`/release/${r.id}`,text:r.title+' – '+r.A.s+(r.year?` (${r.year})`:'')+(r.media?` [${r.media}]`:''),ex,artist:0,name,type:TR(r.type),
+      pop:r.pop,score,len:r.title.length});
+  }
+  return out;
+}
+
+// exact names first; then titles and artists before labels and tracks, albums, EPs and singles before the rest
+const order=(a,b)=>b.ex-a.ex||(a.ex>1?b.artist-a.artist:0)||(a.ex?0:b.name-a.name)||a.type-b.type||
+  (a.ex?0:b.score-a.score)||b.artist-a.artist||b.pop-a.pop||a.len-b.len;
+
+async function search(query){
+  await load();
+  const q=flat(query),ws=qwords(norm(query));
+  if(!q)return[];
+  let F=ws.map(forms),[T,X]=await Promise.all([Promise.all(F.map(trackHits)),titleHits(ws.join(''))]),out=match(q,ws,F,T,X);
+  // nothing by title or artist: allow for a typing mistake
+  if(!out.some(x=>x.ex||x.name)){ // nor by a whole track title
+    const fixed=ws.map(w=>corrections(w));
+    if(fixed.some(c=>c.length)){
+      F=ws.map((w,i)=>fixed[i].length?fixed[i]:forms(w));
+      const best=ws.map((w,i)=>fixed[i][0]||w);
+      const [T2,X2]=await Promise.all([Promise.all(F.map(trackHits)),titleHits(best.join(''))]);
+      const again=match(best.join(' '),best,F,T2,X2);
+      if(again.length)out=again;
+    }
+  }
+  out.sort(order);
+  // no more than 5 artists whose name only partly matches, so releases are not pushed down
+  let partial=0;
+  return out.filter(x=>x.ex||!x.artist||++partial<=5).slice(0,40);
+}
+
+// the search box and the random release button
+function show(list){
+  u.replaceChildren(...list.map(r=>{const l=document.createElement('li');if(!r.url)return l.textContent=r.text,l;
+    const a=document.createElement('a');a.href=r.url;a.textContent=r.text;l.append(a);return l}));
+}
+async function go(){
+  const v=i.value,m=++n;
+  if(!v.trim())return u.replaceChildren();
+  try{const found=await search(v);if(m===n)show(found.length?found:[{text:'no matches'}])}
+  catch(e){if(m===n)show([{text:'search could not load, try again'}])}
+}
+let ids;
+rnd.onsubmit=async e=>{e.preventDefault();
+  ids||=await get('ids.json');
+  let id=0;const all=ids.map(d=>id+=d);
+  location.href=`/release/${all[Math.random()*all.length|0]}`};
+f.after(u);f.onsubmit=e=>{e.preventDefault();go()};i.onfocus=()=>{load().catch(()=>{})};
+i.oninput=()=>{clearTimeout(t);t=setTimeout(go,150)};
+const q0=new URLSearchParams(location.search).get('q');if(q0){i.value=q0;go()}
+</script>
+</body>
+</html>

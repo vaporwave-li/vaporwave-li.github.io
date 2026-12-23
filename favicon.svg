@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<rect width="32" height="32" fill="#000"/>
+<path d="M4 3h21l4 4v22H4z" fill="#fff"/>
+<rect x="10" y="3" width="12" height="9" fill="#000"/>
+<rect x="17" y="4.5" width="3" height="6" fill="#fff"/>
+<g font-family="serif" font-weight="bold" font-size="14" text-anchor="middle">
+<text x="17.1" y="26.6" fill="#999">VW</text>
+<text x="16.4" y="25.9" fill="#000">VW</text>
+</g>
+</svg>
