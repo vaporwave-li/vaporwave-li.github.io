@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browse – vaporwave.li</title>
+<meta name="description" content="Browse the vaporwave.li archive by genre, year, type and label.">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="../site.6335dcd6.css">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<style>#bf{display:flex;flex-wrap:wrap;gap:.6em 1em;align-items:flex-end}#bf[hidden]{display:none}.f{position:relative;display:flex;flex-direction:column;flex:1 1 9em;min-width:0}.f label{font-size:.85em;opacity:.6}.f input,.f select{width:100%;box-sizing:border-box}.f:last-child{flex:0 0 auto}select{font:inherit;color:#fff;background:#000;border:1px solid;padding:.2em}#bf ul{position:absolute;top:100%;left:0;z-index:1;margin:0;padding:0;list-style:none;background:#000;border:1px solid;width:max-content;min-width:100%;max-width:min(22em,calc(100vw - 3em));box-sizing:border-box;max-height:18em;overflow:auto;overscroll-behavior:contain}#bf li{padding:.2em .5em;cursor:pointer}#bf li:hover,#bf li.at{background:#333}#bf li[aria-disabled]{opacity:.35;cursor:default;background:none}#bf li[aria-selected=true]{font-weight:bold}#match{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:.2em 1em;color-scheme:dark;accent-color:#fff}#match label{white-space:nowrap;cursor:pointer}#match>span{opacity:.6}#found{overflow-wrap:anywhere}#found li{margin:0 0 .4em}@media (max-width:600px){.f{flex-basis:40%}}</style>
+</head>
+<body>
+<header>
+<h1><a href="/">vaporwave.li</a></h1>
+<p class="motto">(vaporwave never dies!)</p>
+</header>
+<main class="wide">
+<nav><a href="/">search</a> <a href="/browse/">browse</a> <a href="/genres/">genres</a> <a href="/artists/">artists</a> <a href="/top-artists/">top artists</a> <a href="/top-releases/">top releases</a> <a href="/years/">years</a> <a href="/types/">types</a> <a href="/labels/">labels</a> <a href="/about/">about</a></nav>
+<div>
+<h2>Browse</h2>
+<p>Choose any mix of genre, year, type and label. Open a menu or type in it to find a choice.</p>
+<noscript><p>Browsing needs JavaScript turned on in your browser. The <a href="/genres/">genres</a>, <a href="/years/">years</a>, <a href="/types/">types</a> and <a href="/labels/">labels</a> pages work without it.</p></noscript>
+</div>
+<div id="bf" hidden>
+<div id="match" role="radiogroup" aria-labelledby="match-is"><span id="match-is">match releases by:</span>
+<label><input type="radio" name="match" value="" checked> main genre only</label>
+<label><input type="radio" name="match" value="all"> all genres</label></div>
+<div class="f"><label for="f-genre">genre</label><input id="f-genre"></div>
+<div class="f"><label for="f-year">year</label><input id="f-year"></div>
+<div class="f"><label for="f-type">type</label><input id="f-type"></div>
+<div class="f"><label for="f-label">label</label><input id="f-label"></div>
+<div class="f"><label for="f-sort">sort</label><select id="f-sort"><option value="">oldest first</option><option value="newest">newest first</option><option value="title">title A to Z</option><option value="title-desc">title Z to A</option><option value="top">top releases</option></select></div>
+<div class="f"><button type="button" id="f-clear">clear</button></div>
+</div>
+<section>
+<p id="total" role="status">Loading…</p>
+<ul id="found"></ul>
+<p><button type="button" id="more" hidden>show more</button></p>
+</section>
+<script type="module">
+const STEP=200,$=id=>document.getElementById(id),total=$('total'),found=$('found'),more=$('more'),sort=$('f-sort');
+const el=(tag,text)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;return x};
+const num=n=>n.toLocaleString('en-US');
+// for matching what is typed: case and accents aside
+const plain=s=>s.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+try{
+const reply=await fetch('/browse/data.json');
+if(!reply.ok)throw Error(reply.status);
+const data=await reply.json();
+
+// one entry per release: [id, title, artist, main genre, date, type, labels, other genres]; genres, type
+// and labels are positions in the name tables, artist too
+const rows=data.r;
+const years=[...new Set(rows.map(r=>r[4].length>=4?r[4].slice(0,4):''))].sort((a,b)=>!a-!b||a.localeCompare(b));
+const yearAt=new Map(years.map((y,i)=>[y,i]));
+const unknown=data.g.length-1;  // the last genre choice, "genre unknown"
+// a release's genres, the main one first; none at all is "genre unknown"
+const genresOf=r=>{const g=r[3]===unknown?r[7]:[r[3],...r[7]];return g.length?g:[unknown]};
+const match=[...document.getElementsByName('match')],mainOnly=()=>match[0].checked;
+// every menu: its choices [address value, name], and the choices each release belongs to
+const menus=[
+  {key:'genre',choices:data.g,of:genresOf},
+  {key:'year',choices:years.map(y=>y?[y,y]:['unknown','year unknown']),of:r=>[yearAt.get(r[4].length>=4?r[4].slice(0,4):'')]},
+  {key:'type',choices:data.t,of:r=>[r[5]]},
+  {key:'label',choices:data.l,of:r=>r[6]},
+];
+// which releases belong to which genre follows the switch
+const all=rows.map(genresOf),main=rows.map(r=>[r[3]]);
+for(const m of menus){
+  m.picked=-1;
+  m.in=rows.map(m.of);
+  m.find=m.choices.map(c=>plain(c[1]));
+}
+const byTitle=new Intl.Collator('en',{sensitivity:'base',numeric:true});
+const orders={};
+// "top releases": data.p lists the ranked releases best first; the rest follow, oldest first
+const topOrder=()=>{const ranked=new Set(data.p);return [...data.p,...order('').filter(i=>!ranked.has(i))]};
+const order=kind=>orders[kind]||=kind==='top'?topOrder():kind==='title-desc'?order('title').toReversed():rows.map((_,i)=>i).sort((a,b)=>{
+  const x=rows[a],y=rows[b];
+  if(kind==='title')return byTitle.compare(x[1],y[1])||x[0]-y[0];
+  if(!x[4]!==!y[4])return x[4]?-1:1;  // releases with no date come last
+  const d=x[4]<y[4]?-1:x[4]>y[4]?1:x[0]-y[0];
+  return kind==='newest'?-d:d;
+});
+const fits=(i,except)=>menus.every(m=>m===except||m.picked<0||m.in[i].includes(m.picked));
+
+let matches=[],shown=0;
+const entry=i=>{
+  const r=rows[i],li=el('li'),a=el('a',r[1]);
+  a.href='/release/'+r[0]+'/';
+  li.append(a);
+  if(data.a[r[2]])li.append(' – '+data.a[r[2]]);
+  li.append(el('br'),el('span',[genresOf(r).map(g=>data.g[g][1]).join(', '),r[4].slice(0,4)||'year unknown',data.t[r[5]][2],
+    r[6].map(l=>data.l[l][1]).join(', ')].filter(Boolean).join(' · ')));
+  return li;
+};
+const showMore=()=>{
+  found.append(...matches.slice(shown,shown+STEP).map(entry));
+  shown=Math.min(shown+STEP,matches.length);
+  more.hidden=shown>=matches.length;
+};
+// the list, the total and the address, after any change
+const update=()=>{
+  menus[0].in=mainOnly()?main:all;
+  matches=order(sort.value).filter(i=>fits(i));
+  total.textContent=num(matches.length)+(matches.length===1?' release':' releases');
+  found.textContent='';shown=0;showMore();
+  const q=new URLSearchParams();
+  for(const m of menus)if(m.picked>=0)q.set(m.key,m.choices[m.picked][0]);
+  if(!mainOnly())q.set('match','all');
+  if(sort.value)q.set('sort',sort.value);
+  history.replaceState(null,'',location.pathname+(q.size?'?'+q:''));
+};
+
+// a menu that can be typed in: every choice is always listed, those with no release greyed out
+for(const m of menus){
+  const input=$('f-'+m.key),list=el('ul');
+  let items=[],at=-1,typing=false;
+  list.id='list-'+m.key;list.setAttribute('role','listbox');list.hidden=true;
+  list.tabIndex=-1;  // Tab goes on to the next box: Firefox would stop at a scrolling list
+  input.after(list);
+  for(const [k,v] of Object.entries({role:'combobox','aria-autocomplete':'list','aria-expanded':'false','aria-controls':list.id,
+    autocomplete:'off',spellcheck:'false',placeholder:'any'}))input.setAttribute(k,v);
+  m.show=()=>{input.value=m.picked<0?'':m.choices[m.picked][1]};
+  const mark=n=>{
+    items[at]?.li.classList.remove('at');
+    at=n;
+    const item=items[at];
+    if(!item){input.removeAttribute('aria-activedescendant');return}
+    item.li.classList.add('at');
+    input.setAttribute('aria-activedescendant',item.li.id);
+    item.li.scrollIntoView({block:'nearest'});
+  };
+  const open=typed=>{
+    const counts=new Array(m.choices.length).fill(0);
+    let all=0;
+    for(let i=0;i<rows.length;i++)if(fits(i,m)){all++;for(const c of m.in[i])counts[c]++}
+    const want=plain(typed);
+    items=[];
+    const add=(c,name,n)=>{
+      const li=el('li',name);
+      li.id=list.id+'-'+(c+1);li.setAttribute('role','option');li.setAttribute('aria-selected',c===m.picked);
+      if(!n&&c>=0)li.setAttribute('aria-disabled','true');
+      li.append(' ',el('span',num(n)));
+      items.push({li,c,off:!n&&c>=0});
+    };
+    if(!want)add(-1,'any',all);
+    m.choices.forEach((c,i)=>{if(!want||m.find[i].includes(want))add(i,c[1],counts[i])});
+    list.textContent='';
+    for(const item of items){
+      item.li.onclick=()=>{if(!item.off)pick(item.c)};
+      list.append(item.li);
+    }
+    if(!items.length)list.append(el('li','no such '+m.key));
+    list.hidden=false;input.setAttribute('aria-expanded','true');
+    // a list that would run past the right edge is pulled back onto the screen
+    list.style.left='0';
+    const over=list.getBoundingClientRect().right-document.documentElement.clientWidth+8;
+    if(over>0)list.style.left=-over+'px';
+    at=-1;
+    // Enter takes the choice typed in full, else the first one that can be picked
+    let best=items.findIndex(x=>x.c===m.picked);
+    if(want){
+      best=items.findIndex(x=>!x.off&&m.find[x.c]===want);
+      if(best<0)best=items.findIndex(x=>!x.off);
+    }
+    mark(best);
+  };
+  const close=()=>{typing=false;list.hidden=true;list.textContent='';items=[];at=-1;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');m.show()};
+  const pick=c=>{
+    m.picked=c;close();update();
+    input.select();  // so that typing again replaces the name
+    if(matchMedia('(pointer:coarse)').matches)input.blur();  // puts a phone's keyboard away
+  };
+  const step=by=>{
+    for(let n=at+by;n>=0&&n<items.length;n+=by)if(!items[n].off){mark(n);return}
+  };
+  list.onmousedown=e=>e.preventDefault();  // keeps the typing box focused while choosing
+  input.onfocus=()=>{open('');input.select()};
+  input.onclick=()=>{if(list.hidden){open('');input.select()}};
+  // an emptied box points at "any", so Enter clears the choice
+  input.oninput=()=>{typing=true;open(input.value);if(!input.value)mark(0)};
+  // a choice typed in full is taken on leaving the box too; anything else goes back to the choice before
+  input.onblur=()=>{
+    const want=typing?plain(input.value):'';
+    const full=want?items.find(x=>!x.off&&(x.c<0?'any':m.find[x.c])===want):null;
+    close();
+    if(!full&&want!=='any')return;
+    const c=full?full.c:-1;
+    if(c!==m.picked){m.picked=c;m.show();update()}
+  };
+  input.onkeydown=e=>{
+    if(e.isComposing)return;
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      if(list.hidden)open('');else step(e.key==='ArrowDown'?1:-1);
+    }else if(e.key==='Enter'){
+      e.preventDefault();
+      if(items[at]&&!items[at].off)pick(items[at].c);
+    }else if(e.key==='Escape'){e.preventDefault();close();input.select()}
+  };
+}
+
+// the mix a shared link asks for; values the page does not know are ignored
+const asked=new URLSearchParams(location.search);
+for(const m of menus){
+  m.picked=m.choices.findIndex(c=>c[0]===asked.get(m.key));
+  m.show();
+}
+sort.value=['newest','title','title-desc','top'].includes(asked.get('sort'))?asked.get('sort'):'';
+match[asked.get('match')==='all'?1:0].checked=true;
+for(const x of match)x.onchange=update;
+sort.onchange=update;
+more.onclick=showMore;
+$('f-clear').onclick=()=>{for(const m of menus){m.picked=-1;m.show()}sort.value='';match[0].checked=true;update()};
+$('bf').hidden=false;
+update();
+}catch(error){
+  total.textContent='The release list could not be loaded. Try reloading the page.';
+  console.error(error);
+}
+</script>
+</main>
+<footer>
+<p><a href="/">vaporwave.li</a></p>
+</footer>
+</body>
+</html>

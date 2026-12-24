@@ -8,14 +8,14 @@
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:title" content="vaporwave.li">
-<meta property="og:description" content="An archive of vaporwave releases: 29,678 releases by 15,396 artists.">
+<meta property="og:description" content="An archive of vaporwave releases: 29,812 releases by 15,960 artists.">
 <meta property="og:url" content="https://vaporwave.li/">
 <meta property="og:image" content="https://vaporwave.li/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="vaporwave.li - the vaporwave archive">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="site.802e3f02.css">
+<link rel="stylesheet" href="site.6335dcd6.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -24,7 +24,7 @@
 <p class="motto">(vaporwave never dies!)</p>
 </header>
 <main>
-<nav><a href="/">search</a> <a href="/genres/">genres</a> <a href="/artists/">artists</a> <a href="/years/">years</a> <a href="/types/">types</a> <a href="/labels/">labels</a> <a href="/about/">about</a></nav>
+<nav><a href="/">search</a> <a href="/browse/">browse</a> <a href="/genres/">genres</a> <a href="/artists/">artists</a> <a href="/top-artists/">top artists</a> <a href="/top-releases/">top releases</a> <a href="/years/">years</a> <a href="/types/">types</a> <a href="/labels/">labels</a> <a href="/about/">about</a></nav>
 <div>
 <form action="/nojs/" role="search"><input type="search" name="q" aria-label="Search releases"> <button>search</button></form>
 <form action="/nojs/" id="rnd"><button>random release</button></form>
@@ -92,11 +92,13 @@ async function trackHits(forms){
   return ids;
 }
 // releases with a track called exactly this (2), or whose track title starts with it (1),
-// and, when there is a number in the search, the ones with exactly this catalog number (3)
-async function titleHits(sq){
+// and, when there is a number in the search, the ones with exactly this catalog number (3).
+// A start shared by very many titles fills several files: the first two are read for the first
+// results, and the rest only when more are asked for (all)
+async function titleHits(sq,all){
   const found=new Map(),add=(d,level)=>d.forEach(id=>{if(!(found.get(id)>=level))found.set(id,level)});
   if(sq.length<3)return found;
-  const jobs=[each('x',sq,(k,d)=>add(d,k===sq?2:1),2)];
+  const jobs=[each('x',sq,(k,d)=>add(d,k===sq?2:1),all?undefined:2)];
   if(/\d/.test(sq))jobs.push(each('x','#'+sq,(k,d)=>{if(k==='#'+sq)add(d,3)},1));
   await Promise.all(jobs);
   return found;
@@ -162,11 +164,21 @@ function match(q,ws,F,T,X){
 const order=(a,b)=>b.ex-a.ex||(a.ex>1?b.artist-a.artist:0)||(a.ex?0:b.name-a.name)||a.type-b.type||
   (a.ex?0:b.score-a.score)||b.artist-a.artist||b.pop-a.pop||a.len-b.len;
 
+// every match in order. No more than 5 artists whose name only partly matches among the first 40,
+// so releases are not pushed down; the others come after them
+function rank(found){
+  let partial=0;const first=[],later=[];
+  for(const x of found.sort(order))(x.ex||!x.artist||++partial<=5?first:later).push(x);
+  return first.slice(0,40).concat(first.slice(40).concat(later).sort(order));
+}
+
+// {list: the matches, rest: when there may be more, fetches them and gives the whole list}
 async function search(query){
   await load();
   const q=flat(query),ws=qwords(norm(query));
-  if(!q)return[];
-  let F=ws.map(forms),[T,X]=await Promise.all([Promise.all(F.map(trackHits)),titleHits(ws.join(''))]),out=match(q,ws,F,T,X);
+  if(!q)return{list:[]};
+  let F=ws.map(forms),[T,X]=await Promise.all([Promise.all(F.map(trackHits)),titleHits(ws.join(''))]),out=match(q,ws,F,T,X),
+    used=[q,ws,F,T];
   // nothing by title or artist: allow for a typing mistake
   if(!out.some(x=>x.ex||x.name)){ // nor by a whole track title
     const fixed=ws.map(w=>corrections(w));
@@ -175,32 +187,68 @@ async function search(query){
       const best=ws.map((w,i)=>fixed[i][0]||w);
       const [T2,X2]=await Promise.all([Promise.all(F.map(trackHits)),titleHits(best.join(''))]);
       const again=match(best.join(' '),best,F,T2,X2);
-      if(again.length)out=again;
+      if(again.length)out=again,used=[best.join(' '),best,F,T2];
     }
   }
-  out.sort(order);
-  // no more than 5 artists whose name only partly matches, so releases are not pushed down
-  let partial=0;
-  return out.filter(x=>x.ex||!x.artist||++partial<=5).slice(0,40);
+  const list=rank(out),[mq,mws,mF,mT]=used,sq=mws.join('');
+  if(sq.length<3||range(core.x,sq).length<=2)return{list};
+  // matches found only in the rest of the track titles go at the end, so nothing shown moves
+  return{list,rest:async()=>{
+    const all=rank(match(mq,mws,mF,mT,await titleHits(sq,true))),have=new Set(list.map(x=>x.url));
+    return list.concat(all.filter(x=>!have.has(x.url)));
+  }};
 }
 
 // the search box and the random release button
-function show(list){
-  u.replaceChildren(...list.map(r=>{const l=document.createElement('li');if(!r.url)return l.textContent=r.text,l;
-    const a=document.createElement('a');a.href=r.url;a.textContent=r.text;l.append(a);return l}));
+// the first 20 matches, and 20 more each time "show more" is pressed
+const STEP=20,count=document.createElement('p'),more=document.createElement('p'),button=document.createElement('button');
+let results;
+count.setAttribute('role','status');count.style.marginTop='1em';
+button.type='button';button.textContent='show more';more.append(button);
+const item=r=>{const l=document.createElement('li');if(!r.url)return l.textContent=r.text,l;
+  const a=document.createElement('a');a.href=r.url;a.textContent=r.text;l.append(a);return l};
+// how many matches there are ("+": more are counted once asked for), and whether the button shows
+function tally(){
+  const k=results.list.length;
+  count.textContent=k?k.toLocaleString('en-US')+(results.rest?'+':'')+(k===1&&!results.rest?' match':' matches'):'';
+  count.hidden=!k;more.hidden=results.shown>=k&&!results.rest;
 }
+function add(){
+  u.append(...results.list.slice(results.shown,results.shown+STEP).map(item));
+  results.shown=Math.min(results.shown+STEP,results.list.length);
+  tally();
+}
+function say(text){results=null;count.hidden=more.hidden=true;u.replaceChildren(...text?[item({text})]:[])}
+function show(found){
+  results={...found,shown:0};u.replaceChildren();add();
+  if(!found.list.length)u.append(item({text:'no matches'}));
+}
+button.onclick=async()=>{
+  const r=results;
+  if(r.rest){
+    button.disabled=true;
+    try{
+      const list=await r.rest();
+      if(r!==results)return;
+      if(!r.list.length&&list.length)u.replaceChildren();
+      r.list=list;r.rest=null;
+    }catch(e){if(r===results){count.textContent='could not load more, try again';count.hidden=false}return}
+    finally{button.disabled=false}
+  }
+  add();
+};
 async function go(){
   const v=i.value,m=++n;
-  if(!v.trim())return u.replaceChildren();
-  try{const found=await search(v);if(m===n)show(found.length?found:[{text:'no matches'}])}
-  catch(e){if(m===n)show([{text:'search could not load, try again'}])}
+  if(!v.trim())return say();
+  try{const found=await search(v);if(m===n)show(found)}
+  catch(e){if(m===n)say('search could not load, try again')}
 }
 let ids;
 rnd.onsubmit=async e=>{e.preventDefault();
   ids||=await get('ids.json');
   let id=0;const all=ids.map(d=>id+=d);
   location.href=`/release/${all[Math.random()*all.length|0]}`};
-f.after(u);f.onsubmit=e=>{e.preventDefault();go()};i.onfocus=()=>{load().catch(()=>{})};
+f.after(count,u,more);say();f.onsubmit=e=>{e.preventDefault();go()};i.onfocus=()=>{load().catch(()=>{})};
 i.oninput=()=>{clearTimeout(t);t=setTimeout(go,150)};
 const q0=new URLSearchParams(location.search).get('q');if(q0){i.value=q0;go()}
 </script>
